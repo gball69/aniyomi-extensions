@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 class InternetArchive : AnimeHttpSource() {
     override val name = "Internet Archive"
-    override val baseUrl = "https://archive.org"
+    override val baseUrl = "https://sextb.net/"
     override val lang = "all"
     override val supportsLatest = true
     override val supportsRelatedAnime = false
@@ -25,7 +25,7 @@ class InternetArchive : AnimeHttpSource() {
     private suspend fun json(url: String) = JSONObject(client.newCall(GET(url, headers)).awaitSuccess().body.string())
 
     private suspend fun browse(page: Int, sort: String, text: String = ""): AnimesPage {
-        var q = "collection:animationandcartoons AND mediatype:movies AND licenseurl:*publicdomain*"
+        var q = "collection:animationandcartoons AND mediatype:movies "
         val words = text.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
         if (words.isNotEmpty()) q += " AND title:($words)"
 
