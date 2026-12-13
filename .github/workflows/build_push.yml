@@ -55,7 +55,7 @@ jobs:
                   "lang": info["module"].split(".")[0],
                   "code": info["versionCode"],
                   "version": info["versionName"],
-                  "nsfw": 0 if "SAFE" in str(info["contentWarning"]).upper() else 1,
+                  "nsfw": 0 if info["contentWarning"] == 1 else 1,
                   "sources": [{"name": s["name"], "lang": s["lang"], "id": str(s["id"]),
                                "baseUrl": s["baseUrl"]} for s in info["sources"]],
               })
