@@ -1,118 +1,80 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-      - master
-    paths:
-      - '**'
-      - '!**.md'
-      - '!.github/**'
-      - '.github/scripts/**'
-      - '.github/workflows/build_push.yml'
+    branches: [master]
 
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Build extensions
-    runs-on: 'ubuntu-24.04'
-
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout master branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Java
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           java-version: 17
           distribution: temurin
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
-        with:
-          cache-read-only: true
-
-      - name: Prepare signing key
-        run: |
-          echo ${{ secrets.SIGNING_KEY }} | base64 -d > signingkey.jks
-
-      - name: Check code format
-        run: ./gradlew spotlessCheck
-
-      - name: Build extensions
+      - name: Build and publish
         env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew -p src assembleRelease
-
-      - name: Upload APKs
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: "github.repository == 'Secozzi/aniyomi-extensions'"
-        with:
-          name: "individual-apks"
-          path: |
-            **/build/outputs/apk/release/*.apk
-            **/build/source-info.json
-          retention-days: 1
-
-      - name: Clean up CI files
-        if: always()
-        run: rm signingkey.jks
-
-  publish_repo:
-    name: Publish repo
-    needs:
-      - build
-    if: >-
-      always() &&
-      github.repository == 'Secozzi/aniyomi-extensions' &&
-      needs.build.result != 'failure' &&
-      needs.build.result != 'cancelled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Download APK artifacts
-        if: needs.build.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          path: ~/apk-artifacts
-
-      - name: Checkout master branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: master
-          path: master
-
-      - name: Checkout repo branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ secrets.GH_PAT }}
-          ref: repo
-          path: repo
-
-      - name: Publish and deploy repo
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TOKEN: ${{ github.token }}
         run: |
-          cd repo
-          pip install protobuf
-          python -u ../master/.github/scripts/publish-repo.py "$GITHUB_SHA"
-          git config --global user.email "action@github.com"
-          git config --global user.name "GitHub Action"
-          git status
-          if [ -n "$(git status --porcelain)" ]; then
-            git add .
-            git commit -m "Update extensions repo"
-            gh auth setup-git
-            git push
-            curl https://purge.jsdelivr.net/gh/Secozzi/aniyomi-extensions@repo/index.json
-            curl https://purge.jsdelivr.net/gh/Secozzi/aniyomi-extensions@repo/index.pb
-          else
-            echo "No changes to commit"
-          fi
+          echo "$SIGNING_KEY" | base64 -d > signingkey.jks
+          ./gradlew -p src assembleRelease
+          export FINGERPRINT=$(keytool -exportcert -keystore signingkey.jks -alias "$ALIAS" -storepass "$KEY_STORE_PASSWORD" | sha256sum | cut -d' ' -f1)
+
+          python3 - <<'EOF'
+          import json, os, shutil
+          from pathlib import Path
+
+          out = Path("out")
+          (out / "apk").mkdir(parents=True)
+          (out / "icon").mkdir()
+          entries = []
+
+          for f in Path("src").glob("**/build/source-info.json"):
+              info = json.loads(f.read_text())
+              apk = next((f.parent / "outputs/apk/release").glob("*.apk"))
+              shutil.copy(apk, out / "apk" / apk.name)
+              icon = Path("src") / info["module"].replace(".", "/") / "res/mipmap-xhdpi/ic_launcher.png"
+              if not icon.exists():
+                  icon = Path("core/src/main/res/mipmap-xhdpi/ic_launcher.png")
+              shutil.copy(icon, out / "icon" / (info["packageName"] + ".png"))
+              entries.append({
+                  "name": "Aniyomi: " + info["name"],
+                  "pkg": info["packageName"],
+                  "apk": apk.name,
+                  "lang": info["module"].split(".")[0],
+                  "code": info["versionCode"],
+                  "version": info["versionName"],
+                  "nsfw": 0 if "SAFE" in str(info["contentWarning"]).upper() else 1,
+                  "sources": [{"name": s["name"], "lang": s["lang"], "id": str(s["id"]),
+                               "baseUrl": s["baseUrl"]} for s in info["sources"]],
+              })
+
+          assert entries, "No extensions were built"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          (out / "index.min.json").write_text(json.dumps(entries, separators=(",", ":")))
+          (out / "repo.json").write_text(json.dumps({"meta": {
+              "name": "My Aniyomi Repo",
+              "shortName": "Mine",
+              "website": "https://github.com/" + repo,
+              "signingKeyFingerprint": os.environ["FINGERPRINT"],
+          }}))
+          EOF
+
+          cd out
+          git init -b repo
+          git config user.name "GitHub Action"
+          git config user.email "action@github.com"
+          git add .
+          git commit -m "Publish extensions"
+          git push -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" repo
