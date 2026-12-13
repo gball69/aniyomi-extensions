@@ -52,9 +52,9 @@ class InternetArchive : AnimeHttpSource() {
         return AnimesPage(list, list.size == 20)
     }
 
-    override fun popularAnimeRequest(page: Int) =
+    override suspend fun popularAnimeRequest(page: Int) =
         GET("$baseUrl/actress/saika-kawakita", headers)
-    override fun latestUpdatesRequest(page: Int) =
+    override suspend fun latestUpdatesRequest(page: Int) =
         GET("$baseUrl/actress/0c9t1tvk5", headers)
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList) = browse(page, "downloads desc", query)
