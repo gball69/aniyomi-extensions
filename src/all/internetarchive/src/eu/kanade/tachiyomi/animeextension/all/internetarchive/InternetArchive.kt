@@ -22,8 +22,7 @@ class InternetArchive : AnimeHttpSource() {
     override val supportsLatest = true
     override val supportsRelatedAnime = false
 
-    private suspend fun json(url: String) =
-        JSONObject(client.newCall(GET(url, headers)).awaitSuccess().body.string())
+    private suspend fun json(url: String) = JSONObject(client.newCall(GET(url, headers)).awaitSuccess().body.string())
 
     private suspend fun browse(page: Int, sort: String, text: String = ""): AnimesPage {
         var q = "collection:animationandcartoons AND mediatype:movies AND licenseurl:*publicdomain*"
@@ -57,8 +56,7 @@ class InternetArchive : AnimeHttpSource() {
 
     override suspend fun getLatestUpdates(page: Int) = browse(page, "publicdate desc")
 
-    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList) =
-        browse(page, "downloads desc", query)
+    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList) = browse(page, "downloads desc", query)
 
     // All MP4 files of one item, grouped so each video is one episode
     private suspend fun videos(id: String): Map<String, List<String>> {
